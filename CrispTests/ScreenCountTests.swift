@@ -121,4 +121,39 @@ final class ScreenCountTests: XCTestCase {
     func testStubIsFilteredBeforeTheCap() {
         XCTAssertEqual(count([builtin, entry(2, vendor: 0, model: 0)], portCap: nil), 1)
     }
+    private func docked(_ entries: [ScreenCount.Entry], active: Set<UInt32>,
+                        mirrors: [UInt32: UInt32] = [:], ports: Int? = 1) -> UInt32? {
+        ScreenCount.dockedExternal(builtinID: 1, online: entries, activeIDs: active,
+                                  mirrorSources: mirrors, portCap: ports, hasProductName: { _ in false })
+    }
+
+    func testAutoDisconnectWithBuiltinFollowingExternalMirror() {
+        XCTAssertEqual(docked([builtin, entry(4)], active: [4], mirrors: [1: 4]), 4)
+    }
+
+    func testAutoDisconnectWithExternalFollowingBuiltinMirror() {
+        XCTAssertEqual(docked([builtin, entry(4)], active: [1], mirrors: [4: 1]), 4)
+    }
+
+    func testAutoDisconnectWithExtendedExternal() {
+        XCTAssertEqual(docked([builtin, entry(4)], active: [1, 4]), 4)
+    }
+
+    func testAutoDisconnectRejectsInactiveAndStaleMirrorSources() {
+        XCTAssertNil(docked([builtin, entry(4)], active: [1]))
+        XCTAssertNil(docked([builtin, entry(4)], active: [], mirrors: [1: 4]))
+        XCTAssertNil(docked([builtin, entry(4)], active: [4], mirrors: [1: 9]))
+    }
+
+    func testAutoDisconnectRejectsVirtualPlaceholderAndDeadPorts() {
+        XCTAssertNil(docked([builtin, entry(4, virtual: true)], active: [4], mirrors: [1: 4]))
+        XCTAssertNil(docked([builtin, entry(4, vendor: 0, model: 0)], active: [4], mirrors: [1: 4]))
+        XCTAssertNil(docked([builtin, entry(4)], active: [4], mirrors: [1: 4], ports: 0))
+    }
+
+    func testUndockDoesNotLeaveAnAutoDisconnectTarget() {
+        XCTAssertNil(docked([builtin], active: [1]))
+        XCTAssertNil(docked([], active: []))
+    }
+
 }

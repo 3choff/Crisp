@@ -59,3 +59,24 @@ enum ScreenCount {
         return offPort + min(onPort, portCap)
     }
 }
+
+extension ScreenCount {
+    /// A lit mirror follower is online but absent from CGGetActiveDisplayList. Accept it
+    /// only when its physical mirror source is active, retaining the port/phantom check.
+    static func dockedExternal(builtinID: UInt32, online: [Entry], activeIDs: Set<UInt32>,
+                               mirrorSources: [UInt32: UInt32], portCap: Int?,
+                               hasProductName: (UInt32) -> Bool) -> UInt32? {
+        let physical = viewable(online)
+        guard physical.contains(where: { $0.id == builtinID && $0.isBuiltin }) else { return nil }
+        return physical.first { external in
+            guard !external.isBuiltin, external.id != builtinID else { return false }
+            let builtinActive = activeIDs.contains(builtinID)
+            let externalActive = activeIDs.contains(external.id)
+            let extended = builtinActive && externalActive
+            let builtinFollows = externalActive && mirrorSources[builtinID] == external.id
+            let externalFollows = builtinActive && mirrorSources[external.id] == builtinID
+            guard extended || builtinFollows || externalFollows else { return false }
+            return phantomAwareCount([external], portCap: portCap, hasProductName: hasProductName) > 0
+        }?.id
+    }
+}

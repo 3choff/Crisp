@@ -148,7 +148,8 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// True if disconnecting `display` now would leave no *viewable* screen. Virtual displays
     /// don't count: a headless virtual left alone still blacks out the physical machine.
     func wouldLeaveNoActiveDisplay(_ displayID: CGDirectDisplayID) -> Bool {
-        CGDisplayIsActive(displayID) != 0 && physicalActiveDisplayCount() <= 1
+        if CGDisplayIsBuiltin(displayID) == 1, dockedExternalID(builtinID: displayID) != nil { return false }
+        return CGDisplayIsActive(displayID) != 0 && physicalActiveDisplayCount() <= 1
     }
 
     /// All display IDs known to the window server, INCLUDING ones disabled via
@@ -254,7 +255,8 @@ final class PhysicalDisplayToggleService: ObservableObject {
         // A new click adds this dock's externals to the ones a parked record already knew.
         var companions: [String]?
         if display.isBuiltin, !fromPreset {
-            let externals = viewableActiveDisplays().filter { $0 != displayID }.map { uuid(for: $0) }
+            var externals = viewableActiveDisplays().filter { $0 != displayID }.map { uuid(for: $0) }
+            if let external = dockedExternalID(builtinID: displayID) { externals.append(uuid(for: external)) }
             let known = parked?.uuid == display.displayUUID ? parked?.companions ?? [] : []
             companions = Array(Set(externals + known))
         }
@@ -980,14 +982,24 @@ final class PhysicalDisplayToggleService: ObservableObject {
     }
 
     /// An external that counts, when the built-in is lit and the rescue's own phantom-aware
-    /// count sees at least one display besides it: a #112 phantom at wake carries a real
+    /// count sees a physical external (including a verified mirror follower): a #112 phantom at wake carries a real
     /// external's UUID and must not switch the built-in off.
     private func dockedExternal(builtinUUID: String, companions: Set<String>?) -> String? {
         guard let builtinID = onlineDisplayIDs().first(where: { uuid(for: $0) == builtinUUID }),
-              CGDisplayIsActive(builtinID) != 0,
-              phantomAwareActiveDisplayCount() >= 2 else { return nil }
-        return viewableActiveDisplays().filter { $0 != builtinID }.map { uuid(for: $0) }
-            .first { companions?.contains($0) ?? true }
+              let external = dockedExternalID(builtinID: builtinID, companions: companions) else { return nil }
+        return uuid(for: external)
+    }
+
+    private func dockedExternalID(builtinID: CGDirectDisplayID, companions: Set<String>? = nil) -> CGDirectDisplayID? {
+        let virtual = VirtualDisplayService.shared
+        let online = onlineDisplayIDs().map { id in
+            ScreenCount.Entry(id: id, isCrispVirtual: virtual.isVirtualDisplay(id), isBuiltin: CGDisplayIsBuiltin(id) == 1,
+                              vendor: CGDisplayVendorNumber(id), model: CGDisplayModelNumber(id))
+        }.filter { $0.id == builtinID || (companions?.contains(uuid(for: $0.id)) ?? true) }
+        let mirrors = Dictionary(uniqueKeysWithValues: online.map { ($0.id, CGDisplayMirrorsDisplay($0.id)) })
+        return ScreenCount.dockedExternal(builtinID: builtinID, online: online,
+            activeIDs: Set(activeEntries().map(\.id)), mirrorSources: mirrors,
+            portCap: liveDisplayPortCount(), hasProductName: Self.hasProductName)
     }
 
     private func setParked(_ record: DisconnectedDisplay?) {
